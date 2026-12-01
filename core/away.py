@@ -27,6 +27,7 @@ VPN = "bmo-home-vpn"
 EDUROAM_SERVER = "wireless.cmu.edu"      # the name on Carnegie Mellon's sign-in server certificate
 AWAY = (wifi.HOTSPOT, EDUROAM)
 PLACEHOLDER = "YOUR_SERVER_IP"           # what a Synology export leaves where the home address goes
+SECRET = os.path.expanduser("~/.config/bmo/home-vpn.secret")   # only BMO's own account can read it
 RETRY_S = 60
 _last_try = [0.0]
 
@@ -96,10 +97,13 @@ def profile_needs_address(path):
         return False
 
 
-def save_vpn(path, username, password, address=None, run=_run, edit=_edit):
+def save_vpn(path, username, password, address=None, run=_run, keep=None):
     """Remember the home tunnel from an OpenVPN profile file. Returns (worked, why not)."""
+    keep = keep or _keep
     if not os.path.isfile(path):
         return False, "there is no file at %s" % path
+    if not password or "\n" in password:
+        return False, "no password given"
     use = path
     if address:
         if not re.match(r"^[A-Za-z0-9.-]+$", address):
@@ -122,16 +126,26 @@ def save_vpn(path, username, password, address=None, run=_run, edit=_edit):
     uuid = m.group(1)
     code, _, err = run(["con", "modify", uuid, "connection.id", VPN, "connection.autoconnect", "no",
                         "ipv4.never-default", "yes", "ipv6.method", "disabled",
-                        "+vpn.data", "username=%s" % username, "+vpn.data", "password-flags=0"])
+                        "+vpn.data", "username=%s" % username, "+vpn.data", "password-flags=2"])
     if code != 0:
         run(["con", "delete", uuid])
         return False, err or "the tunnel could not be set up"
-    if password:
-        safe = password.replace("\\", "\\\\").replace(",", "\\,")
-        if not edit(VPN, [("vpn.secrets", "password=%s" % safe)]) or password not in _secret(VPN, "vpn.secrets", run):
-            run(["con", "delete", VPN])
-            return False, "the tunnel password could not be stored"
+    try:
+        keep(password)
+    except OSError as e:
+        run(["con", "delete", VPN])
+        return False, "the tunnel password could not be stored (%s)" % e
     return True, ""
+
+
+def _keep(password, path=None):
+    """The tunnel password goes in a file only BMO's account can read, in the form NetworkManager takes
+    when a connection is raised. NetworkManager's editor does not keep tunnel passwords, so it lives here."""
+    path = path or SECRET
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("vpn.secrets.password:%s\n" % password)
 
 
 def active(run=_run):
@@ -150,7 +164,8 @@ def where(run=_run):
 
 def tunnel(up, run=_run):
     if up:
-        return run(["-w", "40", "con", "up", VPN], 55)[0] == 0
+        extra = ["passwd-file", SECRET] if os.path.isfile(SECRET) else []
+        return run(["-w", "40", "con", "up", VPN] + extra, 55)[0] == 0
     return run(["-w", "15", "con", "down", VPN], 25)[0] == 0
 
 

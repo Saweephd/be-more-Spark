@@ -98,16 +98,25 @@ class Tunnel(unittest.TestCase):
 
     def test_save_is_split_tunnel_and_keeps_the_password_off_the_command_line(self):
         nm, path = FakeNM(), self.profile("remote home.example.org 1194\n")
-        self.assertEqual(away.save_vpn(path, "bmo", "p,w\\d", run=nm, edit=nm.edit), (True, ""))
+        kept = []
+        self.assertEqual(away.save_vpn(path, "bmo", "p,w\\d", run=nm, keep=kept.append), (True, ""))
         mod = next(c for c in nm.calls if "modify" in c)
         self.assertEqual(mod[mod.index("ipv4.never-default") + 1], "yes")
         self.assertEqual(mod[mod.index("connection.autoconnect") + 1], "no")
         self.assertIn("username=bmo", mod)
+        self.assertIn("password-flags=2", mod)
         self.assertFalse(any("p,w" in part for c in nm.calls for part in c))
-        self.assertEqual(nm.saved[away.VPN]["vpn.secrets"], "p,w\\d")
+        self.assertEqual(kept, ["p,w\\d"])
+
+    def test_password_file_is_private_and_in_the_form_networkmanager_reads(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "sub", "secret")
+        away._keep("pa:ss word", path)
+        self.assertEqual(open(path).read(), "vpn.secrets.password:pa:ss word\n")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
     def test_missing_add_on_says_how_to_install_it(self):
-        ok, why = away.save_vpn(self.profile("remote x 1194\n"), "bmo", "pw", run=FakeNM(plugin=False), edit=None)
+        ok, why = away.save_vpn(self.profile("remote x 1194\n"), "bmo", "pw", run=FakeNM(plugin=False))
         self.assertFalse(ok)
         self.assertIn("network-manager-openvpn", why)
 
