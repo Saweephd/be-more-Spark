@@ -80,9 +80,16 @@ def main(argv):
     if cmd == "_vpn":
         p = json.loads(sys.stdin.read())
         ok, err = away.save_vpn(p["path"], p["username"], p["password"], p.get("address"))
-        print("Saved. BMO raises the tunnel by itself on eduroam or the phone hotspot, and drops it at home."
-              if ok else "Could not save the tunnel: %s" % err)
-        return 0 if ok else 1
+        if not ok:
+            print("Could not save the tunnel: %s" % err)
+            return 1
+        print("Saved. Checking the name and password with the home server (up to a minute)...")
+        if away.test_login():
+            print("The home server accepted them. BMO raises the tunnel by itself on eduroam or the phone hotspot.")
+            return 0
+        print("The home server did NOT accept that name and password (or could not be reached).")
+        print("Run this again with the right ones. BMO will not keep trying a wrong password.")
+        return 1
     if cmd in ("vpn-up", "vpn-down", "forget-eduroam", "forget-vpn", "_rehearse") and not wifi.allowed():
         return in_session([cmd])
     if cmd in ("vpn-up", "vpn-down"):

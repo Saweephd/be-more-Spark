@@ -38,6 +38,8 @@ class FakeNM:
                 return 1, "", "Error: failed to find VPN plugin for openvpn."
             self.saved[UUID] = {"file": open(args[-1]).read()}
             return 0, "Connection 'home' (%s) successfully added." % UUID, ""
+        if "modify" in args and "connection.id" not in args:
+            return 0, "", ""
         if "modify" in args:
             self.saved[args[args.index("connection.id") + 1]] = self.saved.pop(args[2])
             return 0, "", ""
@@ -128,21 +130,35 @@ class Tunnel(unittest.TestCase):
 
     def test_tend_raises_the_tunnel_away_and_drops_it_at_home(self):
         nm = FakeNM(saved=("CrownCorbi", away.EDUROAM, away.VPN), active=(away.EDUROAM,))
-        away._last_try[0] = 0.0
+        away._last_try[0], away._fails[0] = 0.0, 0
         self.assertEqual(away.tend(run=nm, now=lambda: 1000.0), "up")
         self.assertIsNone(away.tend(run=nm, now=lambda: 1001.0))
         nm.up = ["CrownCorbi", away.VPN]
         self.assertEqual(away.tend(run=nm, now=lambda: 1002.0), "down")
         self.assertIsNone(away.tend(run=nm, now=lambda: 1003.0))
 
-    def test_tend_waits_a_minute_between_failed_tries_and_does_nothing_without_a_tunnel(self):
+    def test_tend_backs_off_after_failures_and_does_nothing_without_a_tunnel(self):
         nm = FakeNM(saved=("CrownCorbi", wifi.HOTSPOT, away.VPN), active=(wifi.HOTSPOT,), up_ok=False)
-        away._last_try[0] = 0.0
+        away._last_try[0], away._fails[0] = 0.0, 0
         self.assertEqual(away.tend(run=nm, now=lambda: 500.0), "failed")
         self.assertIsNone(away.tend(run=nm, now=lambda: 520.0))
         self.assertEqual(away.tend(run=nm, now=lambda: 561.0), "failed")
+        self.assertIsNone(away.tend(run=nm, now=lambda: 700.0))
+        self.assertEqual(away.tend(run=nm, now=lambda: 862.0), "failed")
+        self.assertIsNone(away.tend(run=nm, now=lambda: 1500.0))
+        self.assertEqual(away.tend(run=nm, now=lambda: 1763.0), "failed")
+        nm.up_ok = True
+        self.assertEqual(away.tend(run=nm, now=lambda: 2700.0), "up")
+        self.assertEqual(away._fails[0], 0)
         self.assertIsNone(away.tend(run=FakeNM(saved=("CrownCorbi", wifi.HOTSPOT), active=(wifi.HOTSPOT,)), now=lambda: 9e9))
         self.assertIsNone(away.tend(run=FakeNM(saved=("CrownCorbi", away.VPN), active=()), now=lambda: 9e9))
+
+    def test_login_check_leaves_routes_out_and_puts_them_back(self):
+        nm = FakeNM(saved=("CrownCorbi", away.VPN), active=("CrownCorbi",))
+        self.assertTrue(away.test_login(run=nm))
+        mods = [c for c in nm.calls if "ignore-auto-routes" in " ".join(c)]
+        self.assertEqual([c[-1] for c in mods], ["yes", "no"])
+        self.assertNotIn(away.VPN, nm.up)
 
     def test_home_services_come_from_the_configuration(self):
         got = away.check_home(reach=lambda host, port: port == 11434)

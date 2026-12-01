@@ -28,8 +28,9 @@ EDUROAM_SERVER = "wireless.cmu.edu"      # the name on Carnegie Mellon's sign-in
 AWAY = (wifi.HOTSPOT, EDUROAM)
 PLACEHOLDER = "YOUR_SERVER_IP"           # what a Synology export leaves where the home address goes
 SECRET = os.path.expanduser("~/.config/bmo/home-vpn.secret")   # only BMO's own account can read it
-RETRY_S = 60
-_last_try = [0.0]
+RETRY_S = (60, 300, 900)                # after a failed try wait 1, then 5, then 15 minutes: a wrong
+_last_try = [0.0]                       # password must not hammer the home server and trip its alarms
+_fails = [0, 0.0]                       # failed tries in a row, and the password file's date when they began
 
 
 def _edit(name, settings, timeout=30):
@@ -169,16 +170,35 @@ def tunnel(up, run=_run):
     return run(["-w", "15", "con", "down", VPN], 25)[0] == 0
 
 
+def test_login(run=_run):
+    """Does the home server accept the saved name and password? Tried once, with the tunnel's routes
+    left out so nothing on the home network is disturbed while BMO is at home."""
+    run(["con", "modify", VPN, "ipv4.ignore-auto-routes", "yes"])
+    try:
+        ok = tunnel(True, run)
+        tunnel(False, run)
+    finally:
+        run(["con", "modify", VPN, "ipv4.ignore-auto-routes", "no"])
+    return ok
+
+
 def tend(run=_run, now=time.time):
     """Keep the tunnel matched to where BMO is. Returns 'up', 'down', 'failed', or None for nothing to do."""
     if VPN not in names(run):
         return None
     place, is_up = where(run), VPN in active(run)
     if place == "away" and not is_up:
-        if now() - _last_try[0] < RETRY_S:
+        stamp = os.path.getmtime(SECRET) if os.path.isfile(SECRET) else 0.0
+        if stamp != _fails[1]:                       # the password was typed again: start afresh
+            _fails[0], _fails[1], _last_try[0] = 0, stamp, 0.0
+        if now() - _last_try[0] < RETRY_S[min(_fails[0], len(RETRY_S)) - 1 if _fails[0] else 0] and _last_try[0]:
             return None
         _last_try[0] = now()
-        return "up" if tunnel(True, run) else "failed"
+        if tunnel(True, run):
+            _fails[0] = 0
+            return "up"
+        _fails[0] += 1
+        return "failed"
     if place == "home" and is_up:
         return "down" if tunnel(False, run) else "failed"
     return None
