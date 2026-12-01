@@ -11,6 +11,7 @@ import subprocess
 import time
 
 HOTSPOT = "bmo-hotspot"
+EDUROAM = "bmo-eduroam"          # the campus Wi-Fi (core/away.py)
 IFACE = "wlan0"
 
 
@@ -142,8 +143,8 @@ def switch(target, run=_run, sleep=time.sleep, tries=3):
         if ssid in scan(run):
             return False, "BMO can see your phone, but could not join it. The password may have changed."
         return False, "BMO could not find your phone hotspot. Is it turned on?"
-    homes = [c for c in connections(run) if c != HOTSPOT]
-    if before and before != HOTSPOT:
+    homes = [c for c in connections(run) if c not in (HOTSPOT, EDUROAM)]
+    if before and before not in (HOTSPOT, EDUROAM):
         return True, "BMO is already on the home Wi-Fi."
     for name in homes:
         if run(["-w", "25", "con", "up", name], 45)[0] == 0:
@@ -159,4 +160,6 @@ def status_line(run=_run):
         return "BMO is not on any Wi-Fi right now."
     if name == HOTSPOT:
         return "BMO is on your phone hotspot, %s." % ssid
+    if name == EDUROAM:
+        return "BMO is on the campus Wi-Fi, eduroam."
     return "BMO is on the Wi-Fi called %s." % ssid

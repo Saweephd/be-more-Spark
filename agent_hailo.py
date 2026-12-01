@@ -903,9 +903,16 @@ class BotGUI:
     # ── Battery ───────────────────────────────────────────────────────────────
     def _blackbox_loop(self):
         """Every 20 seconds: one line of vital signs to a file that survives a crash (core/blackbox.py)."""
-        from core import blackbox, tvmode
+        from core import away, blackbox, tvmode
         blackbox.write("---- BMO started ---- " + blackbox.vitals())
         while not self.stop_event.wait(20):
+            try:
+                did = away.tend()                    # away from home: tunnel up; back home: tunnel down
+                if did:
+                    print(f"[AWAY] home tunnel: {did}")
+                    blackbox.write("home tunnel: " + did)
+            except Exception as e:
+                print(f"[AWAY] {e}")
             try:
                 game = "yes" if self._game_proc is not None else ""
                 try:
